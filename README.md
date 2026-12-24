@@ -1,53 +1,55 @@
-# netboot.xyz — déploiement portable (réutilisation sur autre infra)
+# netboot.xyz — portable deployment (reuse on another infra)
 
-Dépôt du déploiement **netboot.xyz** autonome, réutilisable sur un homelab
-disposant **déjà** d'un serveur DHCP PXE fonctionnel.
+> 📖 Version française : [README.fr.md](README.fr.md)
 
-> Ce conteneur ne gère **pas** le DHCP : il expose uniquement TFTP (chain iPXE),
-> l'UI web (3000) et le HTTP d'assets (8080). Le DHCP existant doit pointer
-> dessus via les options 66/67.
+This repository holds a **portable netboot.xyz** deployment, ready to reuse on
+any homelab that **already** runs a working PXE DHCP server.
+
+> This container does **not** manage DHCP: it only exposes TFTP (iPXE chain),
+> a web UI (3000) and asset HTTP (8080). Your existing DHCP server must point
+> to it via options 66/67.
 
 ---
 
 ## Architecture
 
 ```
-DHCP existant (dnsmasq/Kea/ISC)
-   ├─ option 66  tftp-server  → <IP_PXE>:69/udp   (conteneur netbootxyz)
+Existing DHCP (dnsmasq/Kea/ISC)
+   ├─ option 66  tftp-server  → <IP_PXE>:69/udp   (netbootxyz container)
    └─ option 67  bootfile     → netboot.xyz.kpxe        (BIOS)
                                 netboot.xyz-snponly.efi  (UEFI)
                                         │
                                         ▼
                        ┌─────────────────────────────┐
-                       │  conteneur netbootxyz        │
+                       │  netbootxyz container        │
                        │  :3000 UI · :69/udp TFTP     │
                        │  :8080 HTTP assets           │
-                       │  /config menues · /assets ISO│
+                       │  /config menus · /assets ISO │
                        └─────────────────────────────┘
 ```
 
-| Port | Usage |
-|------|-------|
-| 3000/tcp | Interface web netboot.xyz |
-| 69/udp   | TFTP — chain iPXE (bootfile servi) |
-| 8080/tcp | HTTP — kernel/initrd/ISO (assets locaux) |
+| Port | Purpose |
+|------|---------|
+| 3000/tcp | netboot.xyz web interface |
+| 69/udp   | TFTP — iPXE chain (serves the bootfile) |
+| 8080/tcp | HTTP — kernel/initrd/ISO (local assets) |
 
 ---
 
-## 1. Prérequis
+## 1. Prerequisites
 
 - Docker + docker compose (≥ `compose` v2)
-- L'hôte porte l'IP PXE **statique** (pas d'exigence sur le client DHCP lui-même)
-- **Clients : RAM ≥ 8 Go** — voir §6 (cause racine du fix)
+- The host holds a **static** PXE IP (no requirement on the DHCP client itself)
+- **Clients: RAM ≥ 8 GB** — see §6 (root cause of the fix)
 
 ---
 
-## 2. Fichiers
+## 2. Files
 
 ```
 .
 ├── docker-compose.yml
-└── .env                  # remplir <IP_PXE> (NB_IP)
+└── .env                  # fill in <IP_PXE> (NB_IP)
 ```
 
 ### docker-compose.yml
@@ -64,6 +66,10 @@ services:
       - MENU_VERSION=3.0.3
       - NGINX_PORT=80
       - WEB_APP_PORT=3000
+      # --- Optional web proxy: container OUTBOUND traffic ---
+      - HTTP_PROXY=${HTTP_PROXY:-}
+      - HTTPS_PROXY=${HTTPS_PROXY:-}
+      - NO_PROXY=${NO_PROXY:-}
     ports:
       - "${NB_IP}:3000:3000"
       - "${NB_IP}:69:69/udp"
@@ -73,36 +79,36 @@ services:
       - /opt/netbootxyz/assets:/assets
 ```
 
-> L'ID des volumes correspond à l'infra d'origine. Sur la nouvelle infra, soit
-> tu poses ce dossier sur **le même chemin** `/opt/netbootxyz/`, soit tu adaptes
-> les deux lignes `volumes`.
+> The volume IDs match the original infra. On the new infra, either place this
+> folder on the **same path** `/opt/netbootxyz/`, or adjust the two `volumes`
+> lines.
 
 ---
 
-## 3. Configurer le `.env`
+## 3. Configure the `.env`
 
-Copier depuis `.env.example` puis renseigner :
+Copy from `.env.example` and fill in:
 
 ```bash
-# IP d'écoute PXE de CETTE infra (bind des ports)
+# PXE bind IP of THIS infra (port binding)
 NB_IP=192.168.1.10
 ```
 
-> **`NB_IP`** : IP statique de la machine qui héberge le conteneur.
-> Si Docker tourne sur **host networking** ou que tu acceptes d'exposer sur
-> toutes les interfaces, mettre `NB_IP=0.0.0.0`. Sinon fichériser l'IP locale.
+> **`NB_IP`** : static IP of the machine hosting the container.
+> With **host networking** or if exposing on all interfaces is fine, set
+> `NB_IP=0.0.0.0`. Otherwise pin the local IP.
 
 ---
 
-## 3bis. Proxy web mandataire (optionnel)
+## 3bis. Web proxy (optional)
 
-Brancher un proxy sur netboot.xyz demande **2 réglages distincts**, car le
-conteneur a 2 types de trafic sortant.
+Wiring a proxy into netboot.xyz requires **2 separate settings**, because the
+container has 2 kinds of outbound traffic.
 
-### a) Proxy du Docker daemon (pull de l'image `ghcr.io`)
+### a) Docker daemon proxy (pull of the `ghcr.io` image)
 
-Le `docker pull` usine le daemon, pas le conteneur. Sans proxy, l'image ne se
-télécharge pas. Config Docker daemon (fichier systemd drop-in) :
+`docker pull` is performed by the daemon, not the container. Without a proxy
+the image never downloads. Docker daemon config (systemd drop-in) :
 
 ```ini
 # /etc/systemd/system/docker.service.d/http-proxy.conf
@@ -117,13 +123,13 @@ sudo systemctl daemon-reload
 sudo systemctl restart docker
 ```
 
-> ⚠ Redémarre le daemon (tous les conteneurs tournants sont coupés). À faire
-> avant le premier `docker compose up`, ou pendant une fenêtre sans trafic.
+> ⚠ Restarts the daemon (all running containers are stopped). Do this before
+> the first `docker compose up`, or during a low-traffic window.
 
-### b) Proxy du conteneur (menus iPXE, chaines, asset-mirror)
+### b) Container proxy (iPXE menus, chains, asset-mirror)
 
-Protéché dans le `docker-compose.yml` via `HTTP_PROXY` / `HTTPS_PROXY` /
-`NO_PROXY`, renseignés depuis le `.env` :
+Exposed in `docker-compose.yml` via `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`,
+sourced from the `.env` :
 
 ```
 HTTP_PROXY=http://PROXY:PORT
@@ -131,51 +137,51 @@ HTTPS_PROXY=http://PROXY:PORT
 NO_PROXY=127.0.0.1,localhost,192.168.1.0/24,<IP_PXE>
 ```
 
-**Le piège `NO_PROXY`** : les clients PXE du LAN sont servis en **TFTP :69** et
-**HTTP :8080** du conteneur directement — ce n'est pas un trafic web sortant.
-Si tu poses le proxy SANS `NO_PROXY` incluant le LAN, les clients PXE
-tenteront de joindre le conteneur via le proxy et **le boot cassera**. Le
-`NO_PROXY` doit donc contenir `127.0.0.1,localhost,<réseau LAN>,<IP_PXE>`.
+**The `NO_PROXY` trap** : LAN PXE clients are served **TFTP :69** and
+**HTTP :8080** from the container directly — this is not web egress. If you set
+the proxy WITHOUT a `NO_PROXY` that includes the LAN, PXE clients will try to
+reach the container through the proxy and **the boot will break**. So
+`NO_PROXY` must contain `127.0.0.1,localhost,<LAN network>,<IP_PXE>`.
 
-> Ce réglage vise la **sortie internet** du conteneur (menus, mirror). Le bloc
-> custom Proxmox `:boot-pve` reste servi localement : rien à changer.
+> This setting targets the container's **internet egress** (menus, mirror).
+> The custom Proxmox `:boot-pve` block stays served locally: nothing to change.
 
-### c) Vérification
+### c) Verification
 
 ```bash
-# trafic conteneur via proxy (menus externes)
+# container traffic via proxy (external menus)
 docker exec netbootxyz curl -I -x "$HTTPS_PROXY" https://boot.netboot.xyz
 
-# trafic LAN PXE PAS via proxy (exclu par NO_PROXY)
+# LAN PXE traffic NOT via proxy (excluded by NO_PROXY)
 curl -I -x "$NO_PROXY"  http://<IP_PXE>:8080/proxmox/9.3-1/proxmox.iso
 ```
 
 ---
 
-## 4. Démarrage
+## 4. Startup
 
 ```bash
 docker compose up -d
-docker compose ps        # attente: container "healthy"
-curl -I  http://<IP_PXE>:8080/   # vérif HTTP d'assets
-curl -I  http://<IP_PXE>:3000/   # UI web
+docker compose ps        # wait for container to be "healthy"
+curl -I  http://<IP_PXE>:8080/   # asset HTTP check
+curl -I  http://<IP_PXE>:3000/   # web UI
 ```
 
 ---
 
-## 5. Pointage du DHCP PXE existant
+## 5. Point your existing PXE DHCP at it
 
-Config sans modification du conteneur — uniquement côté **votre** serveur DHCP.
+No container modification needed — only on **your** DHCP server side.
 
-### dnsmasq (exemple d'origine)
+### dnsmasq (original example)
 
 ```ini
-# /etc/dnsmasq.conf — sur l'hôte DHCP
+# /etc/dnsmasq.conf — on the DHCP host
 dhcp-boot=netboot.xyz.kpxe,192.168.1.10   # BIOS
 # dhcp-boot=netboot.xyz-snponly.efi,192.168.1.10  # UEFI
 ```
 
-### Kea DHCP (mode `dhcp4`)
+### Kea DHCP (`dhcp4` mode)
 
 ```json
 {
@@ -197,13 +203,13 @@ filename "netboot.xyz.kpxe";
 ```
 
 > BIOS → `netboot.xyz.kpxe` ; UEFI → `netboot.xyz-snponly.efi`.
-> Le bootfile iPXE est servi par le TFTP du conteneur (69/udp).
+> The iPXE bootfile is served by the container TFTP (69/udp).
 
 ---
 
-## 6. ⚠ Contrainte de capacité des clients (cause racine du fix)
+## 6. ⚠ Client memory constraint (root cause of the fix)
 
-Le menu Proxmox fourni **pousse l'ISO en second initrd** via iPXE :
+The bundled Proxmox menu **pushes the ISO as a second initrd** via iPXE :
 
 ```
 kernel <url>/vmlinuz ... ramdisk_size=16777216 rw quiet initrd=initrd.magic
@@ -211,28 +217,28 @@ initrd <url>/initrd
 initrd <url>/proxmox.iso /proxmox.iso
 ```
 
-iPXE concatène initrd + ISO (1,8 Go) **en un seul initramfs**, monté dans la
-**rootfs tmpfs** dont la taille max = **50 % de la RAM**.
+iPXE concatenates initrd + ISO (1.8 GB) **into a single initramfs**, mounted
+into the **rootfs tmpfs** whose max size = **50% of RAM**.
 
-→ Avec 4 Go : tmpfs = 2 Go → l'ISO (1,8 Go) + initrd provoque :
+→ With 4 GB: tmpfs = 2 GB → the ISO (1.8 GB) + initrd triggers :
    `Initramfs unpacking failed: write error`,
    `dd: error writing '/etc/hostid': No space left on device`,
    `mount "/mnt/pve-base.squashfs" failed`.
 
-**Fix : RAM du client ≥ 8 Go** (tmpfs = 4 Go). C'est indépendant du docker-compose.
+**Fix: client RAM ≥ 8 GB** (tmpfs = 4 GB). Independent of the docker-compose.
 
 ---
 
-## 7. Assets Proxmox locaux (partie customisée)
+## 7. Local Proxmox assets (custom bit)
 
-Le bloc `:boot-pve` du menu pointe en dur vers le serveur d'assets local :
+The `:boot-pve` menu block points hardcoded to the local asset server:
 
 ```
 set kernel_url http://<IP_PXE>:8080/proxmox/9.3-1/
 set proxmox_version 9.3-1
 ```
 
-### 7.1 Récupération des fichiers (releases netboot.xyz officielles)
+### 7.1 Fetching the files (official netboot.xyz releases)
 
 ```bash
 export DIR=/opt/netbootxyz/assets/proxmox/9.3-1
@@ -244,40 +250,41 @@ curl -L -o proxmox.iso "$BASE/proxmox.iso"
 chmod 755 vmlinuz initrd && chmod 644 proxmox.iso
 ```
 
-### 7.2 Vérification (digests de référence, release 9.3-1-4bbcc809)
+### 7.2 Verification (reference digests, release 9.3-1-4bbcc809)
 
 ```bash
 sha256sum vmlinuz initrd proxmox.iso
-# attendu :
+# expected :
 # 34fc036b8ce066b857f89f67c2c51e1beb6b39e6e668b5a1c3b2fb39123ba6fc  initrd
 # 9dc3d3cac056a14818ae8f55e33f1c28caeaef24e4e2823074398a6dfcf7e5c9  vmlinuz
 # cc4fc97b9ac3a5712ad5b665195753571923a18e11f5c2ebb113fdc29a50bd36  proxmox.iso
 ```
 
-### 7.3 Si tu utilises le flux officiel à la place (pas de local)
+### 7.3 If you use the official feed instead (no local assets)
 
-Supprimer l'override dans `proxmox.ipxe` (retirer le `:boot-pve` custom) :
-le kernel_url redevient `${live_endpoint}/asset-mirror/releases/download/…`.
-Tu n'héberges plus l'ISO, mais le boot dépend d'une disponibilité externe.
-
----
-
-## 8. Rappel des digests : fichiers identiques à l'officiel
-
-Les assets locaux sont **strictement identiques** à la release netboot.xyz
-`9.3-1-4bbcc809` (vérifiés par sha256). Si un jour le boot régresse, vérifier
-que les fichiers n'ont pas été écrasés par une re-synchronisation d'ISO brute
-(`file` doit donner `Linux kernel x86 boot bzImage`, initramfs, et ISO iso9660).
+Remove the override in `proxmox.ipxe` (drop the custom `:boot-pve` block):
+the kernel_url goes back to `${live_endpoint}/asset-mirror/releases/download/…`.
+You no longer host the ISO, but the boot then depends on external availability.
 
 ---
 
-## Notes de dépannage
+## 8. Digest reminder: files identical to official
 
-- **Pas de boot, écran vide après TFTP** : vérifier docker `:69/udp` écoute
-  (`docker ps` puis `ss -ulpn | grep :69`), et que le DHCP 66 pointe la bonne IP.
-- **Menu affiché mais aucun asset demandé** : le boot est interactif — il faut
-  choisir une entrée au menu (ou poser un autoboot). Au premier boot, iPXE ne
-  contacte `:8080` qu'après la sélection.
-- **Modifications menus** : netboot.xyz régénère `/config/menus/` depuis le
-  dépôt à chaque start. L'override custom doit être re-déposé si un `docker
-  compose up` reset les menus.
+The local assets are **strictly identical** to the netboot.xyz release
+`9.3-1-4bbcc809` (verified by sha256). If the boot ever regresses, check the
+files were not overwritten by a raw ISO re-sync (`file` should report
+`Linux kernel x86 boot bzImage`, initramfs, and ISO iso9660).
+
+---
+
+## Troubleshooting notes
+
+- **No boot, blank screen after TFTP** : check docker `:69/udp` is listening
+  (`docker ps` then `ss -ulpn | grep :69`), and that DHCP 66 points to the
+  right IP.
+- **Menu shown but no asset requested** : the boot is interactive — you must
+  pick an entry in the menu (or set an autoboot). On first boot iPXE contacts
+  `:8080` only after the selection.
+- **Menu edits** : netboot.xyz regenerates `/config/menus/` from the repo on
+  every start. Your custom override must be re-applied if a `docker compose
+  up` resets the menus.
