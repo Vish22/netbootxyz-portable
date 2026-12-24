@@ -135,7 +135,7 @@ GitHub. Three pieces are needed — all outside the container image.
 ```bash
 DIR=/opt/netbootxyz/assets/proxmox/9.3-1
 mkdir -p "$DIR"
-BASE=https://raw.githubusercontent.com/netbootxyz/asset-mirror/main/proxmox-ve/9.3-1
+BASE=https://github.com/netbootxyz/asset-mirror/releases/download/9.3-1-4bbcc809
 curl -L -o "$DIR/vmlinuz"      "$BASE/vmlinuz"
 curl -L -o "$DIR/initrd"       "$BASE/initrd"
 curl -L -o "$DIR/proxmox.iso"  "$BASE/proxmox.iso"
@@ -351,7 +351,7 @@ set proxmox_version 9.3-1
 ```bash
 export DIR=/opt/netbootxyz/assets/proxmox/9.3-1
 mkdir -p "$DIR" && cd "$DIR"
-BASE=https://raw.githubusercontent.com/netbootxyz/asset-mirror/main/proxmox-ve/9.3-1
+BASE=https://github.com/netbootxyz/asset-mirror/releases/download/9.3-1-4bbcc809
 curl -L -o vmlinuz   "$BASE/vmlinuz"
 curl -L -o initrd    "$BASE/initrd"
 curl -L -o proxmox.iso "$BASE/proxmox.iso"
