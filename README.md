@@ -85,6 +85,114 @@ services:
 
 ---
 
+## 2bis. Data layout — what `/config` and `/assets` are for
+
+netboot.xyz keeps **everything configurable on disk via the two host mounts**,
+not inside the image. This is what makes the deployment portable. On the host:
+
+```
+/opt/netbootxyz/
+├── assets/                  # mounted as /assets  → served over HTTP :8080
+│   └── proxmox/9.3-1/       # your LOCAL Proxmox files (see §2ter)
+│       ├── vmlinuz
+│       ├── initrd
+│       └── proxmox.iso
+└── config/                  # mounted as /config  → nginx + iPXE menus
+    ├── menus/               # iPXE chain scripts (local/, remote/, secureboot-*)
+    ├── nginx/               # nginx runtime config
+    └── log/                 # logs (nginx …)
+```
+
+**Rules to remember:**
+
+- `/assets` is served via the nginx `root /assets;` block on port 80 (host
+  **8080**). The public URL is the **path relative to `/assets`**, without a
+  `/assets` prefix. So a file at `assets/proxmox/9.3-1/proxmox.iso` is fetched
+  at <code>http://&lt;IP_PXE&gt;:8080/**proxmox/9.3-1/proxmox.iso**</code>
+  (verify: nginx `root /assets` → `/proxmox/…` maps to host `assets/proxmox/…`).
+- `/config/menus/*.ipxe` are the **iPXE scripts** that define the menu entries
+  and the kernel/initrd/ISO commands. They are regenerated from the netboot.xyz
+  repo on **every container start**, so **any custom edit is overwritten** —
+  keep your overrides in a separate file (`/config/menus/local/`) or re-apply
+  them after a `docker compose up`.
+- The `nginx` block already serves `/assets` on port 80 (host 8080); no config
+  change needed to host local files — only place them in the right folder.
+
+> ⚠ Large files (e.g. Proxmox ISO ≈ 1.8 GB) go in **`/assets`**, never in the
+> image. `/config` is small (menus, nginx). If the host disk is tight, `assets`
+> is the mount to carry to a bigger volume.
+
+---
+
+## 2ter. Add a LOCAL Proxmox VE 9.3 entry to the menu
+
+"Serving locally" means the boot files are fetched over HTTPS… sorry, over
+**HTTP :8080** from your own LXC instead of the netboot.xyz asset-mirror on
+GitHub. Three pieces are needed — all outside the container image.
+
+### 1) Drop the three files in `/assets`
+
+```bash
+DIR=/opt/netbootxyz/assets/proxmox/9.3-1
+mkdir -p "$DIR"
+BASE=https://raw.githubusercontent.com/netbootxyz/asset-mirror/main/proxmox-ve/9.3-1
+curl -L -o "$DIR/vmlinuz"      "$BASE/vmlinuz"
+curl -L -o "$DIR/initrd"       "$BASE/initrd"
+curl -L -o "$DIR/proxmox.iso"  "$BASE/proxmox.iso"
+chmod 755 "$DIR/vmlinuz" "$DIR/initrd" && chmod 644 "$DIR/proxmox.iso"
+# expected digests (release 9.3-1-4bbcc809) : see §7.2
+```
+
+Then they are reachable at
+<code>http://&lt;IP_PXE&gt;:8080/**proxmox/9.3-1/…**</code> (path relative to the
+`/assets` nginx root — **no** `/assets` prefix in the URL).
+
+### 2) Add a menu entry that chains to the Proxmox script
+
+Edit `/opt/netbootxyz/config/menus/menu.ipxe` (or your `local/` override),
+adding an `item` line and a matching label:
+
+```ipxe
+item ${space} uge-proxmox ${space} UGE - Proxmox VE 9.3-1 (local)
+
+:uge-proxmox
+set menu proxmox
+chain proxmox.ipxe || goto error
+```
+
+### 3) Point the Proxmox script to your local kernel_url
+
+Edit `/opt/netbootxyz/config/menus/proxmox.ipxe` — the stock menu selects
+versions that download from the remote asset-mirror. Override the boot block
+so it targets your `/assets` URL:
+
+```ipxe
+::boot-pve
+set kernel_url http://<IP_PXE>:8080/proxmox/9.3-1/
+set proxmox_version 9.3-1
+goto boot-proxmox
+
+::boot-proxmox
+kernel ${kernel_url}vmlinuz ${vga_params} ramdisk_size=16777216 rw quiet ${params} initrd=initrd.magic ${cmdline}
+initrd ${kernel_url}initrd
+initrd ${kernel_url}proxmox.iso /proxmox.iso
+```
+
+> Both edits live under `/config` → they persist across container restarts,
+> **but** menu scripts are regenerated on each start. Prefer placing your
+> modified `menu.ipxe` / `proxmox.ipxe` in `/opt/netbootxyz/config/menus/local/`
+> and chain to them from a stable entry, or re-apply after `docker compose up`.
+
+### Memory sizing — client RAM ≥ 8 GB
+
+The Proxmox kernel pushes the ISO as a **second initrd** (1.8 GB); iPXE
+concatenates initrd + ISO into a single initramfs mounted in a tmpfs capped at
+**50% of RAM**. With 4 GB you get *"Initramfs unpacking failed: write error"* /
+*"No space left on device"*. This is **independent of the compose file** — see
+§6 for the full root-cause.
+
+---
+
 ## 3. Configure the `.env`
 
 Copy from `.env.example` and fill in:
